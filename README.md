@@ -1,3 +1,15 @@
+# HW500A A002 · Zigbee motion sensor
+
+This fork adds firmware for the **round purple HW500A A002** board dated **20230618** with a **Tuya ZTU** module. It includes a small stock conversion image, the tested intermediate upgrade, v0149, and a Zigbee2MQTT Motion LED switch.
+
+**[Start with the hardware check and installation guide](hw500a/README.md)** · [Download the release](https://github.com/mexusbg/ZigbeeTLc/releases/tag/hw500a-v0149) · [SWire recovery](hw500a/SWIRE.md)
+
+The tested sequence is stock → v0142 → v0148 → v0149. A matching TS0202 name alone cannot identify the PCB. Installing the wrong image can require soldering and a wired recovery. The HW500A files are separate from the upstream OTA indexes.
+
+## Upstream ZigbeeTLc
+
+This fork is based on [pvvx/ZigbeeTLc](https://github.com/pvvx/ZigbeeTLc). The original project documentation follows.
+
 # Custom firmware for Zigbee 3.0 IoT devices on the Telink chipset.
 
 Supported chipset: TLSR8250, TLSR8251, TLSR8253, TLSR8258, TLSR8359, TLSR8656, Z2.

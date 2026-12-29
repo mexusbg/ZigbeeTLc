@@ -1,0 +1,415 @@
+--- a/src/board_ts202.h
++++ b/src/board_ts202.h
+@@ -14,7 +14,7 @@
+ #define USE_REMOTE_ONOFF			1
+ #define READ_SENSOR_TIMER_SEC 		240 // default, second
+ #define READ_SENSOR_TIMER_MAX_SEC 	240 // second
+-#define DEF_OCCUPANCY_DELAY			35	// sec (PIR sensor)
++#define DEF_OCCUPANCY_DELAY			10	// sec (PIR sensor)
+ 
+ /* TS0202 (_TZ3000_lf56vpxj): Tuya ZigBee ZP01 (https://pvvx.github.io/TS0202_TZ3000)
+ TS0202 (_TZ3000_6ygjfyll): Tuya ZigBee ZP01 (https://pvvx.github.io/TS0202_TZ3000_6ygjfyll)
+@@ -58,45 +58,41 @@
+ // DISPLAY
+ #define	USE_DISPLAY			0
+ 
+-// BUTTON
+-#define BUTTON1             GPIO_PC0
+-#define BUTTON1_ON			0
+-#define BUTTON1_OFF			1
+-#define PC0_FUNC			AS_GPIO
+-#define PC0_OUTPUT_ENABLE	0
+-#define PC0_INPUT_ENABLE	1
+-#define	PULL_WAKEUP_SRC_PC0	PM_PIN_PULLUP_10K
+-
+-// I2C
+-#define	USE_I2C_DRV			I2C_DRV_NONE
+-
+-// LED
+-#define USE_BLINK_LED		1
+-#define GPIO_LED			GPIO_PB4
+-#define LED_ON				1
+-#define LED_OFF				0
+-#define PB4_FUNC	  		AS_GPIO
+-#define PB4_OUTPUT_ENABLE	1
+-#define PB4_INPUT_ENABLE	1
+-#define PB4_DATA_OUT		LED_OFF
+-
+-// PIR
+-#define GPIO_PIR			GPIO_PD7
+-#define PIR_ON				1
+-#define PIR_OFF				0
+-#define PD7_FUNC			AS_GPIO
+-#define PD7_OUTPUT_ENABLE	0
+-#define PD7_INPUT_ENABLE	1
+-
+-#if (BOARD == BOARD_TS0202_PIR3)
+-//GPIO_PA0 - PIR R1 Q1 R BS612 ONLONE
+-//GPIO_PA1 - PIR R2 Q1 R BS612 ONLONE
+-//GPIO_PD3 - PIR R3 Q1 R BS612 ONLONE
+-// Set Time Td ~10 sec
+-#define PULL_WAKEUP_SRC_PA0	PM_PIN_PULLUP_10K
+-#define PULL_WAKEUP_SRC_PA1	PM_PIN_PULLUP_10K
+-#define PULL_WAKEUP_SRC_PD3	PM_PIN_PULLUP_10K
+-#endif
++// HW500A A002. Override the ZP01 wiring documented above.
++#define BUTTON1 GPIO_PD2
++#define BUTTON1_ON 0
++#define BUTTON1_OFF 1
++#define PD2_FUNC AS_GPIO
++#define PD2_OUTPUT_ENABLE 0
++#define PD2_INPUT_ENABLE 1
++#define PULL_WAKEUP_SRC_PD2 PM_PIN_PULLUP_10K
++#define USE_I2C_DRV I2C_DRV_NONE
++// PD7 drives Q3 via the measured ~1 kOhm path.
++#define USE_BLINK_LED 1
++#define GPIO_LED GPIO_PD7
++#define LED_ON 1
++#define LED_OFF 0
++#define PD7_DATA_OUT LED_OFF
++#define PD7_FUNC AS_GPIO
++#define PD7_OUTPUT_ENABLE 1
++#define PD7_INPUT_ENABLE 0
++#define PULL_WAKEUP_SRC_PD7 PM_PIN_PULLDOWN_100K
++// Joint 5 drives PB4 through R16. No outputs on the unverified ADC pins.
++#define GPIO_PIR GPIO_PB4
++#define PIR_ON 1
++#define PIR_OFF 0
++#define PB4_FUNC AS_GPIO
++#define PB4_INPUT_ENABLE 1
++#define PB4_OUTPUT_ENABLE 0
++#define PULL_WAKEUP_SRC_PB4 PM_PIN_UP_DOWN_FLOAT
++#define PB6_FUNC AS_GPIO
++#define PB6_OUTPUT_ENABLE 0
++#define PB6_INPUT_ENABLE 0
++#define PULL_WAKEUP_SRC_PB6 PM_PIN_UP_DOWN_FLOAT
++#define PC4_FUNC AS_GPIO
++#define PC4_OUTPUT_ENABLE 0
++#define PC4_INPUT_ENABLE 0
++#define PULL_WAKEUP_SRC_PC4 PM_PIN_UP_DOWN_FLOAT
+ 
+ // VBAT
+ #define SHL_ADC_VBAT		C5P // see in adc.h ADC_InputPchTypeDef
+--- a/src/version_cfg.h
++++ b/src/version_cfg.h
+@@ -147,7 +147,7 @@
+ #define APP_BUILD				0x19	//BCD app build "0.4"
+ #else
+ #define APP_RELEASE				0x01	//BCD app release "0.1"
+-#define APP_BUILD				0x41	//BCD app build "3.9"
++#define APP_BUILD 0x48
+ #endif
+ #define STACK_RELEASE			0x30	//BCD stack release 3.0
+ #define STACK_BUILD				0x01	//BCD stack build 01
+@@ -157,7 +157,7 @@
+  * Refer to ZCL OTA specification for details.
+  */
+ #define MANUFACTURER_CODE_TELINK           	0x1141	// Telink ID
+-#define	IMAGE_TYPE							((CHIP_TYPE << 8) | BOARD)
++#define IMAGE_TYPE 0x02e1
+ #define	FILE_VERSION					  	((APP_RELEASE << 24) | (APP_BUILD << 16) | (STACK_RELEASE << 8) | STACK_BUILD)
+ 
+ /* Pre-compiled link configuration. */
+--- a/src/app_main.c
++++ b/src/app_main.c
+@@ -268,6 +268,43 @@
+ #endif // USE_DISPLAY
+ 
+ 
++// HW500A A002. Keep the PC5 voltage protection independent of the cell ADC.
++u16 hw500a_pc4_mv, hw500a_rail_mv;
++void hw500a_refresh_power(void) {
++    battery_detect(0);
++    hw500a_rail_mv = measured_battery.mv;
++    adc_channel_init(C4P);
++    // Discard the first conversion after switching from the driven PC5 rail.
++    (void)get_adc_mv(0);
++    // Reject one high and one low conversion in each burst, including startup.
++    u32 sum = 0, lo = 65535, hi = 0;
++    for (int i = 0; i < 8; ++i) {
++        u16 x = get_adc_mv(0);
++        sum += x;
++        if (x < lo) lo = x;
++        if (x > hi) hi = x;
++    }
++    hw500a_pc4_mv = (sum - lo - hi + 3) / 6;
++    // Fit stabilized ADC points 2563 -> 2600 and 2931 -> 3007 mV.
++    int mv = ((int)hw500a_pc4_mv * 1106 + 500) / 1000 - 235;
++    // USB alone measured PC4 3268-3269 mV and PC5 3333-3337 mV.
++    // A high PC4 reading near the rail can also come from fresh cells.
++    // Report nominal full supply in this range. Preserve the raw diagnostics.
++    int delta = (int)hw500a_rail_mv - (int)hw500a_pc4_mv;
++    int near_rail = hw500a_rail_mv >= 3150 && hw500a_rail_mv <= 3450 &&
++                    hw500a_pc4_mv <= 3450 && delta >= -150 && delta <= 150;
++    if (mv < 1000 || (hw500a_pc4_mv > 3261 && !near_rail)) {
++        g_zcl_powerAttrs.batteryVoltage = 0xff;
++        g_zcl_powerAttrs.batteryPercentage = 0xff;
++        return;
++    }
++    if (mv > 3300) mv = 3300;
++    g_zcl_powerAttrs.batteryVoltage = (mv + 50) / 100;
++    // Retain the upstream 2.2-3.0 V estimate in half percent units.
++    g_zcl_powerAttrs.batteryPercentage = mv >= 3000 ? 200 :
++        (mv <= 2200 ? 0 : (mv - 2200) / 4);
++}
++
+ void read_sensor_and_show(void) {
+ #if (USE_SENSOR_LX == 1) || ((USE_SENSOR_LX == 2) && !USE_SENSOR_TH) || (USE_SENSOR_RND)
+ #if (USE_SENSOR_RND)
+@@ -284,11 +321,7 @@
+ 		sensor_ht.read_callback();
+ 	else read_sensor();
+ #else
+-	battery_detect(0);
+-#ifdef ZCL_POWER_CFG
+-	g_zcl_powerAttrs.batteryVoltage = (u8)((measured_battery.average_mv + 50) / 100);
+-	g_zcl_powerAttrs.batteryPercentage = (u8)measured_battery.level;
+-#endif
++	hw500a_refresh_power();
+ #endif
+ #if USE_SENSOR_TH && USE_TRIGGER
+ 	if(sensor_ht.flag & FLG_MEASURE_HT_TRG) {
+@@ -751,7 +784,9 @@
+ 
+ 	if(!isRetention){
+ 
+-		/* Initialize user application */
++		extern u8 hw500a_boot;
++        hw500a_boot = pm_get_mcu_status();
++        /* Initialize user application */
+ 		user_app_init();
+ 
+ 	} else {
+--- a/src/app_EpCfg.c
++++ b/src/app_EpCfg.c
+@@ -243,10 +243,13 @@
+     .batteryPercentage = 0xff //in 0,5% units, 0xff - unknown
+ };
+ 
++extern u16 hw500a_pc4_mv, hw500a_rail_mv;
+ const zclAttrInfo_t powerCfg_attrTbl[] =
+ {
+ 	{ ZCL_ATTRID_BATTERY_VOLTAGE,      		   ZCL_DATA_TYPE_UINT8,    ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,	(u8*)&g_zcl_powerAttrs.batteryVoltage},
+ 	{ ZCL_ATTRID_BATTERY_PERCENTAGE_REMAINING, ZCL_DATA_TYPE_UINT8,    ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE, (u8*)&g_zcl_powerAttrs.batteryPercentage},
++    {0xf001, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ, (u8*)&hw500a_pc4_mv},
++    {0xf002, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ, (u8*)&hw500a_rail_mv},
+ 
+ 	{ ZCL_ATTRID_GLOBAL_CLUSTER_REVISION, 	ZCL_DATA_TYPE_UINT16,  	ACCESS_CONTROL_READ,  						(u8*)&zcl_attr_global_clusterRevision},
+ };
+@@ -567,7 +570,20 @@
+ #endif
+ };
+ /* Attribute record list */
++extern u32 hw500a_edges, hw500a_seconds, hw500a_pulse_ms;
++extern u8 hw500a_immediate;
++extern u8 hw500a_input, hw500a_high, hw500a_boot;
++extern u16 hw500a_pc4_mv, hw500a_rail_mv;
+ const zclAttrInfo_t occupancy_attrTbl[] = {
++    {0x5117, ZCL_DATA_TYPE_UINT32, ACCESS_CONTROL_READ, (u8*)&hw500a_pulse_ms},
++    {0x5118, ZCL_DATA_TYPE_BOOLEAN, ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE, &hw500a_immediate},
++    {0x5110, ZCL_DATA_TYPE_UINT32, ACCESS_CONTROL_READ, (u8*)&hw500a_edges},
++    {0x5111, ZCL_DATA_TYPE_UINT32, ACCESS_CONTROL_READ, (u8*)&hw500a_seconds},
++    {0x5112, ZCL_DATA_TYPE_UINT8,  ACCESS_CONTROL_READ, &hw500a_input},
++    {0x5113, ZCL_DATA_TYPE_UINT8,  ACCESS_CONTROL_READ, &hw500a_high},
++    {0x5114, ZCL_DATA_TYPE_UINT8,  ACCESS_CONTROL_READ, &hw500a_boot},
++    {0x5115, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ, (u8*)&hw500a_pc4_mv},
++    {0x5116, ZCL_DATA_TYPE_UINT16, ACCESS_CONTROL_READ, (u8*)&hw500a_rail_mv},
+ 	{ ZCL_ATTRID_OCCUPANCY,  ZCL_DATA_TYPE_BITMAP8,   ACCESS_CONTROL_READ | ACCESS_CONTROL_REPORTABLE,  (u8*)&zcl_occupAttr.occupancy},
+ 	{ ZCL_ATTRID_OCCUPANCY_SENSOR_TYPE,  ZCL_DATA_TYPE_ENUM8,   ACCESS_CONTROL_READ,  (u8*)&zcl_occupAttr.sensor_type},
+ 	{ ZCL_ATTRID_PIR_OCCU2UNOCCU_DELAY,  ZCL_DATA_TYPE_UINT16,   ACCESS_CONTROL_READ | ACCESS_CONTROL_WRITE,  (u8*)&zcl_occupAttr.delay},
+@@ -856,7 +872,7 @@
+ #endif
+ 	}
+ 	if(init) {
+-		zcl_occupAttr.delay = occupancy_save.delay;
++		zcl_occupAttr.delay = occupancy_save.delay ? occupancy_save.delay : 1;
+ #if USE_SENSOR_XBR818 || USE_SENSOR_RC2417
+ 		zcl_occupAttr.thres = occupancy_save.thres;
+ #endif
+@@ -879,7 +895,8 @@
+ 		zcl_occupAttr.radar_en = occupancy_save.radar_en ? 1 : 0;
+ #endif
+ #if USE_BLINK_LED
+-		zcl_occupAttr.led_motion = occupancy_save.led_motion ? 1 : 0;
++		zcl_occupAttr.led_motion = occupancy_save.led_motion & 1;
++        hw500a_immediate = !(occupancy_save.led_motion & 2);
+ #endif
+ 	} else {
+ #if USE_SENSOR_RC2417
+@@ -887,8 +904,11 @@
+ #endif
+ #if USE_BLINK_LED
+ 		if(zcl_occupAttr.led_motion) zcl_occupAttr.led_motion = 1;
+-#endif
+-		int cfg_changed = (occupancy_save.delay != zcl_occupAttr.delay
++        hw500a_immediate = !!hw500a_immediate;
++        u8 flags = zcl_occupAttr.led_motion | (hw500a_immediate ? 0 : 2);
++#endif
++		if (!zcl_occupAttr.delay) zcl_occupAttr.delay = 1;
++        int cfg_changed = (occupancy_save.delay != zcl_occupAttr.delay
+ #if USE_SENSOR_XBR818 || USE_SENSOR_RC2417
+ 			|| occupancy_save.thres != zcl_occupAttr.thres
+ #endif
+@@ -905,7 +925,7 @@
+ 		);
+ 		if(cfg_changed
+ #if USE_BLINK_LED
+-			|| occupancy_save.led_motion != zcl_occupAttr.led_motion
++			|| occupancy_save.led_motion != flags
+ #endif
+ 		) {
+ 			if(cfg_changed) {
+@@ -941,7 +961,7 @@
+ 			occupancy_save.radar_en = zcl_occupAttr.radar_en;
+ #endif
+ #if USE_BLINK_LED
+-			occupancy_save.led_motion = zcl_occupAttr.led_motion;
++			occupancy_save.led_motion = flags;
+ #endif
+ 			ret = nv_flashWriteNew(1, NV_MODULE_APP, NV_ITEM_APP_PIR_CFG,
+ 					sizeof(occupancy_save), (u8*)&occupancy_save);
+--- a/src/sensor_pir.c
++++ b/src/sensor_pir.c
+@@ -45,9 +45,9 @@
+ 	rc2417_go_sleep();
+ #else
+ 	if(gpio_read(GPIO_PIR)? PIR_ON : !PIR_ON) {
+-		// occupancy
+-		zcl_occupAttr.occupancy = 1;
+-		return 0;
++        // Minimum elapsed, PB4 still high. Wait for its falling edge.
++        zcl_occupAttr.timerEvt = NULL;
++        return -1;
+ 	}
+ #endif
+ 	// occupancy timer off
+@@ -72,9 +72,37 @@
+ /*******************************************************************
+  * @brief	Task PIR
+  */
++
++// All counters survive retention sleep but restart on a new boot.
++u32 hw500a_edges, hw500a_seconds;
++u8 hw500a_input, hw500a_high, hw500a_boot;
++static u32 hw_tick, hw_since;
++u32 hw500a_pulse_ms;
++u8 hw500a_immediate = 1;
++static u32 hw_rise_ms;
++static void hw500a_sample(u8 level) {
++    u32 now = clock_time();
++    while ((u32)(now - hw_tick) >= CLOCK_16M_SYS_TIMER_CLK_1S) {
++        hw_tick += CLOCK_16M_SYS_TIMER_CLK_1S;
++        ++hw500a_seconds;
++    }
++    if (level && !hw500a_input) {
++        hw_rise_ms = hw500a_seconds * 1000u + (now - hw_tick) / (CLOCK_16M_SYS_TIMER_CLK_1S / 1000u);
++        ++hw500a_edges;
++        hw_since = hw500a_seconds;
++    }
++    if (!level && hw500a_input) {
++        u32 fall_ms = hw500a_seconds * 1000u + (now - hw_tick) / (CLOCK_16M_SYS_TIMER_CLK_1S / 1000u);
++        hw500a_pulse_ms = fall_ms - hw_rise_ms;
++    }
++    hw500a_input = level;
++    hw500a_high = level && (u32)(hw500a_seconds - hw_since) >= 120;
++}
++
+ void task_pir(void) {
+ 	zcl_onOffAttr_t *pOnOff = zcl_onoffAttrGet();
+ 	u8 pir_on = gpio_read(GPIO_PIR)? PIR_ON : !PIR_ON;
++    hw500a_sample(pir_on);
+ #if USE_SENSOR_XBR818
+ 	/* XBR818 handles the hold time in hardware; delay==0 is valid. */
+ #else
+@@ -118,14 +146,17 @@
+ 				}
+ #if USE_BLINK_LED
+ 				if(zcl_occupAttr.led_motion)
+-					light_blink_start(1, 50, 50);
++					light_blink_start(1, 160, 50);
+ #endif
+ #if !USE_SENSOR_XBR818
+ 				// set timer occupancy off
+ 				if(zcl_occupAttr.timerEvt) {
+ 					TL_ZB_TIMER_CANCEL(&zcl_occupAttr.timerEvt);
+ 				}
+-				zcl_occupAttr.timerEvt = TL_ZB_TIMER_SCHEDULE(occupancyTimerCb, NULL, zcl_occupAttr.delay * 1000);
++				// Snapshot mode and minimum at each rising edge, including retriggers.
++                zcl_occupAttr.timerEvt = NULL;
++                if (!hw500a_immediate)
++                    zcl_occupAttr.timerEvt = TL_ZB_TIMER_SCHEDULE(occupancyTimerCb, NULL, zcl_occupAttr.delay * 1000);
+ #endif
+ 			}
+ 		}
+@@ -176,7 +207,10 @@
+ 		}
+ #endif // USE_SENSOR_XBR818
+ 	}
+-	zcl_occupAttr.state = pir_on;
++	// Use the same clear/report path on a falling edge and on timer expiry.
++    if (!pir_on && zcl_occupAttr.occupancy && !zcl_occupAttr.timerEvt)
++        occupancyTimerCb(NULL);
++    zcl_occupAttr.state = pir_on;
+ #if PM_ENABLE
+ #if (!PIR_ON)
+ 	cpu_set_gpio_wakeup(GPIO_PIR, pir_on, 1); // pir_on: 0: low-level wakeup, 1: high-level wakeup
+--- a/src/app_ui.c
++++ b/src/app_ui.c
+@@ -170,6 +170,33 @@
+  * 			keep press button 7s = Zigbee reset
+  * 			keep press button 15s = Factory reset
+  */
++
++static void hw500a_release(u32 duration) {
++    extern u32 hw500a_seconds;
++    static u32 prev, prev_sec;
++    static u8 armed;
++    u32 now = clock_time();
++    if (duration < CLOCK_16M_SYS_TIMER_CLK_1S / 25) return;
++    if (duration >= CLOCK_16M_SYS_TIMER_CLK_1S) {
++        armed = 0;
++        return;
++    }
++    if (armed && (u32)(hw500a_seconds - prev_sec) <= 3 &&
++        (u32)(now - prev) >= CLOCK_16M_SYS_TIMER_CLK_1S / 5 &&
++        (u32)(now - prev) <= 2 * CLOCK_16M_SYS_TIMER_CLK_1S) {
++        armed = 0;
++        if (zb_isDeviceJoinedNwk() && !g_sensorAppCtx.linkDown) {
++            app_fastPollWindow(180000);
++            light_blink_stop();
++            light_blink_start(3, 120, 120);
++        }
++    } else {
++        armed = 1;
++        prev = now;
++        prev_sec = hw500a_seconds;
++    }
++}
++
+ void task_keys(void) {
+ 	if (g_sensorAppCtx.key_on_flag) { // event button on ?
+ 		if(clock_time_exceed(g_sensorAppCtx.keyPressedTime, 14900 * 1000)) { // 15 sec
+@@ -214,10 +241,12 @@
+ 		// button on
+ 		if(!g_sensorAppCtx.keyPressed) {
+ 			// event button on
+-			light_on();
++			light_blink_start(1, 250, 50);
+ 			g_sensorAppCtx.key_on_flag = 0xff;
+ 			g_sensorAppCtx.keyPressedTime = clock_time();
+-			app_set_thb_report();
++			extern void hw500a_refresh_power(void);
++            hw500a_refresh_power();
++            app_set_thb_report();
+ #if !USE_BLE
+ 			if(zb_isDeviceJoinedNwk() && !g_sensorAppCtx.linkDown) {
+ 				app_fastPollWindow(20*1000);
+@@ -245,6 +274,8 @@
+ 		if(g_sensorAppCtx.keyPressed) {
+ 			// event button off
+ 			light_off();
++            if (g_sensorAppCtx.key_on_flag == 0xff)
++                hw500a_release(clock_time() - g_sensorAppCtx.keyPressedTime);
+ 			if(g_sensorAppCtx.key_on_flag) {
+ 				if((g_sensorAppCtx.key_on_flag & 2) == 0)
+ 					drv_pm_longSleep(PM_SLEEP_MODE_DEEPSLEEP, PM_WAKEUP_SRC_TIMER, 3*1000);

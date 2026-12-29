@@ -1,0 +1,108 @@
+--- a/src/board_ts202.h
++++ b/src/board_ts202.h
+@@ -9,7 +9,7 @@
+ 
+ #if (BOARD == BOARD_TS0202_PIR1) || (BOARD == BOARD_TS0202_PIR3)
+ 
+-#define DEV_SERVICES (SERVICE_ZIGBEE | SERVICE_OTA | SERVICE_PIR | SERVICE_LED)
++#define DEV_SERVICES (SERVICE_ZIGBEE | SERVICE_OTA | SERVICE_PIR)
+ 
+ #define USE_REMOTE_ONOFF			1
+ #define READ_SENSOR_TIMER_SEC 		240 // default, second
+@@ -58,45 +58,37 @@
+ // DISPLAY
+ #define	USE_DISPLAY			0
+ 
+-// BUTTON
+-#define BUTTON1             GPIO_PC0
+-#define BUTTON1_ON			0
+-#define BUTTON1_OFF			1
+-#define PC0_FUNC			AS_GPIO
+-#define PC0_OUTPUT_ENABLE	0
+-#define PC0_INPUT_ENABLE	1
+-#define	PULL_WAKEUP_SRC_PC0	PM_PIN_PULLUP_10K
+-
+-// I2C
+-#define	USE_I2C_DRV			I2C_DRV_NONE
+-
+-// LED
+-#define USE_BLINK_LED		1
+-#define GPIO_LED			GPIO_PB4
+-#define LED_ON				1
+-#define LED_OFF				0
+-#define PB4_FUNC	  		AS_GPIO
+-#define PB4_OUTPUT_ENABLE	1
+-#define PB4_INPUT_ENABLE	1
+-#define PB4_DATA_OUT		LED_OFF
+-
+-// PIR
+-#define GPIO_PIR			GPIO_PD7
+-#define PIR_ON				1
+-#define PIR_OFF				0
+-#define PD7_FUNC			AS_GPIO
+-#define PD7_OUTPUT_ENABLE	0
+-#define PD7_INPUT_ENABLE	1
+-
+-#if (BOARD == BOARD_TS0202_PIR3)
+-//GPIO_PA0 - PIR R1 Q1 R BS612 ONLONE
+-//GPIO_PA1 - PIR R2 Q1 R BS612 ONLONE
+-//GPIO_PD3 - PIR R3 Q1 R BS612 ONLONE
+-// Set Time Td ~10 sec
+-#define PULL_WAKEUP_SRC_PA0	PM_PIN_PULLUP_10K
+-#define PULL_WAKEUP_SRC_PA1	PM_PIN_PULLUP_10K
+-#define PULL_WAKEUP_SRC_PD3	PM_PIN_PULLUP_10K
+-#endif
++// HW500A A002. Override the ZP01 wiring documented above.
++#define BUTTON1 GPIO_PD2
++#define BUTTON1_ON 0
++#define BUTTON1_OFF 1
++#define PD2_FUNC AS_GPIO
++#define PD2_OUTPUT_ENABLE 0
++#define PD2_INPUT_ENABLE 1
++#define PULL_WAKEUP_SRC_PD2 PM_PIN_PULLUP_10K
++#define USE_I2C_DRV I2C_DRV_NONE
++// The suspected LED pin is never driven. R17 provides the external pull-down.
++#define USE_BLINK_LED 0
++#define PD7_FUNC AS_GPIO
++#define PD7_OUTPUT_ENABLE 0
++#define PD7_INPUT_ENABLE 0
++#define PULL_WAKEUP_SRC_PD7 PM_PIN_UP_DOWN_FLOAT
++// Joint 5 drives PB4 through R16. No outputs on the unverified ADC pins.
++#define GPIO_PIR GPIO_PB4
++#define PIR_ON 1
++#define PIR_OFF 0
++#define PB4_FUNC AS_GPIO
++#define PB4_INPUT_ENABLE 1
++#define PB4_OUTPUT_ENABLE 0
++#define PULL_WAKEUP_SRC_PB4 PM_PIN_UP_DOWN_FLOAT
++#define PB6_FUNC AS_GPIO
++#define PB6_OUTPUT_ENABLE 0
++#define PB6_INPUT_ENABLE 0
++#define PULL_WAKEUP_SRC_PB6 PM_PIN_UP_DOWN_FLOAT
++#define PC4_FUNC AS_GPIO
++#define PC4_OUTPUT_ENABLE 0
++#define PC4_INPUT_ENABLE 0
++#define PULL_WAKEUP_SRC_PC4 PM_PIN_UP_DOWN_FLOAT
+ 
+ // VBAT
+ #define SHL_ADC_VBAT		C5P // see in adc.h ADC_InputPchTypeDef
+--- a/src/version_cfg.h
++++ b/src/version_cfg.h
+@@ -147,7 +147,7 @@
+ #define APP_BUILD				0x19	//BCD app build "0.4"
+ #else
+ #define APP_RELEASE				0x01	//BCD app release "0.1"
+-#define APP_BUILD				0x41	//BCD app build "3.9"
++#define APP_BUILD 0x42
+ #endif
+ #define STACK_RELEASE			0x30	//BCD stack release 3.0
+ #define STACK_BUILD				0x01	//BCD stack build 01
+@@ -157,7 +157,7 @@
+  * Refer to ZCL OTA specification for details.
+  */
+ #define MANUFACTURER_CODE_TELINK           	0x1141	// Telink ID
+-#define	IMAGE_TYPE							((CHIP_TYPE << 8) | BOARD)
++#define IMAGE_TYPE 0x02e1
+ #define	FILE_VERSION					  	((APP_RELEASE << 24) | (APP_BUILD << 16) | (STACK_RELEASE << 8) | STACK_BUILD)
+ 
+ /* Pre-compiled link configuration. */
